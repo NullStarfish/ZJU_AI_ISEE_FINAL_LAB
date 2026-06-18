@@ -14,10 +14,10 @@ parser.add_argument("--train", action=argparse.BooleanOptionalAction, default=Fa
 args = parser.parse_args()
 
 # 参数设置
-alpha     = 0.5
+alpha     = 0.3
 gamma     = 0.90
 epsilon   = 0.1
-iteration = 50000
+iteration = 40000
 if args.train:
 	now_time = datetime.datetime.now().strftime('%m%d_%H%M%S')
 	# 根据当前时间给Q-Function命名
@@ -36,7 +36,7 @@ else:
 	请将'q_timestamp.pkl'替换成你自己的Q-Function的保存路径
 	"""
 	#path = 'q_timestamp.pkl'
-	path='q_file.pkl'
+	path='q_real_best.pkl'
 	ai.load_q(path)
 	play(ai, render_mode=None)
 

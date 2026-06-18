@@ -1,0 +1,415 @@
+\documentclass[UTF8,a4paper,11pt,fontset=mac]{ctexart}
+
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{siunitx}
+\usepackage{fancyhdr}
+
+\graphicspath{{assets/}}
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!55!black,
+  urlcolor=blue!65!black,
+  citecolor=blue!55!black
+}
+
+\definecolor{codebg}{RGB}{247,248,250}
+\definecolor{codegreen}{RGB}{34,139,94}
+\definecolor{codeblue}{RGB}{31,82,147}
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{codebg},
+  keywordstyle=\color{codeblue}\bfseries,
+  commentstyle=\color{codegreen},
+  stringstyle=\color{orange!70!black},
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  frame=single,
+  breaklines=true,
+  showstringspaces=false,
+  tabsize=4,
+  language=Python
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{Flappy Bird Q-Learning}
+\fancyhead[R]{人工智能基础课程大作业}
+\fancyfoot[C]{\thepage}
+
+\title{\bfseries 基于 Q-Learning 的 Flappy Bird 智能体设计与实验}
+\author{姓名：\underline{\hspace{4cm}}\qquad 学号：\underline{\hspace{4cm}}}
+\date{2026 年 6 月}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+本文使用表格型 Q-Learning 训练 Flappy Bird 智能体。针对环境提供的 12 维连续观测，
+本文将其压缩为由最近管道水平距离、小鸟与下方管道的垂直距离、小鸟垂直速度组成的
+三维离散状态，并使用 $\epsilon$-greedy 策略完成探索。实验系统比较了学习率
+$\alpha$、折扣因子 $\gamma$、探索率 $\epsilon$、死亡奖励和状态离散粒度的影响。
+在 50,000 局训练和 100 局固定种子测试下，最佳参数组
+$(\alpha,\gamma,\epsilon)=(0.5,0.95,0.1)$ 获得 444.12 分的平均成绩；
+将对应模型按原始播放流程再次测试 100 局，平均成绩为 480.38，最低 7 分，
+中位数 396.5 分。实验还表明，未访问状态中的并列动作若固定选择 flap，会引入明显的
+动作偏置；随机打破并列能够显著改善探索质量。
+\end{abstract}
+
+\noindent\textbf{关键词：} 强化学习；Q-Learning；Flappy Bird；状态离散化；参数实验
+
+\newpage
+\tableofcontents
+\newpage
+
+\section{任务与环境}
+
+本项目的目标是训练智能体控制 Flappy Bird。每一步有两个可选动作：
+\[
+a\in\{0,1\},
+\]
+其中 $a=0$ 表示不拍动翅膀，$a=1$ 表示 flap。环境的基础奖励为：存活一帧
+$+0.1$，通过一根管道 $+1$，死亡 $-1$，触碰屏幕顶部 $-0.5$。
+
+本项目使用 \texttt{flappy-bird-gymnasium 0.4.0}。该版本默认启用 180 维
+LIDAR，因此创建环境时显式设置：
+
+\begin{lstlisting}
+env = gymnasium.make(
+    "FlappyBird-v0",
+    render_mode=None,
+    use_lidar=False,
+    normalize_obs=True,
+)
+\end{lstlisting}
+
+此时环境返回作业要求的 12 维归一化观测，包括三组管道坐标、小鸟纵坐标、垂直速度和
+旋转角度。
+
+\section{Q-Learning 方法}
+
+\subsection{Q 函数与更新}
+
+本文采用字典保存表格型 Q 函数：
+\[
+Q:(s,a)\longrightarrow \mathbb{R}.
+\]
+从未访问过的状态动作对初始值为 0。每获得一个样本
+$(s,a,s',r)$，使用如下公式更新：
+\[
+Q(s,a)\leftarrow
+(1-\alpha)Q(s,a)
++\alpha\left[r+\gamma\max_{a'}Q(s',a')\right].
+\]
+
+其中 $\alpha$ 为学习率，决定新样本覆盖旧估计的速度；$\gamma$ 为折扣因子，决定
+未来回报在当前决策中的权重。
+
+\subsection{\texorpdfstring{$\epsilon$}{epsilon}-greedy 策略}
+
+训练时以概率 $\epsilon$ 随机选择动作，以概率 $1-\epsilon$ 选择当前 Q 值最大的动作。
+一个重要实现细节是：新状态通常满足
+\[
+Q(s,0)=Q(s,1)=0.
+\]
+若并列时总是选择 flap，则未访问状态会产生系统性的向上飞行偏置。本文改为在 Q 值
+相等时随机选择：
+
+\begin{lstlisting}
+if q0 == q1:
+    optimal_action = random.choice([0, 1])
+elif q0 > q1:
+    optimal_action = 0
+else:
+    optimal_action = 1
+\end{lstlisting}
+
+这一修改使两个动作在未知状态下得到对称探索。实际实验中，仅修改该并列规则，就使
+100 局测试平均分由个位数提升到约 18.93，说明 tie-breaking 对本任务影响显著。
+
+\section{状态设计}
+
+\subsection{从 12 维观测到 3 维状态}
+
+直接离散全部 12 维观测会造成状态空间爆炸。因此依据作业文档给出的 baseline，
+保留对当前动作最关键的三个变量：
+\[
+s=(d_x,d_y,v_y),
+\]
+其中：
+
+\begin{itemize}[leftmargin=2em]
+  \item $d_x$：小鸟左端到最近管道左端的水平距离；
+  \item $d_y$：最近下方管道顶部与小鸟顶部之间的垂直距离；
+  \item $v_y$：小鸟垂直速度。
+\end{itemize}
+
+小鸟横坐标固定为归一化坐标 $0.2$。管道归一化宽度为 $52/288$。当小鸟左端越过
+\texttt{last pipe} 的右端后，最近管道切换为 \texttt{next pipe}。连续变量乘以离散
+倍率 $m$ 后取整：
+\[
+s=
+\left(
+\left\lfloor m(x_{\mathrm{pipe}}-0.2)\right\rfloor,\,
+\left\lfloor m(y_{\mathrm{bottom}}-y_{\mathrm{bird}})\right\rfloor,\,
+\left\lfloor m v_y\right\rfloor
+\right).
+\]
+
+最终实现如下：
+
+\begin{lstlisting}
+bird_x = 0.2
+pipe_width = 52 / 288
+
+if bird_x > obs[0] + pipe_width:
+    first_pipe_x = obs[3]
+    first_bottom_pipe_y = obs[5]
+else:
+    first_pipe_x = obs[0]
+    first_bottom_pipe_y = obs[2]
+
+state = (
+    int(obs_mul_factor * (first_pipe_x - bird_x)),
+    int(obs_mul_factor * (first_bottom_pipe_y - obs[9])),
+    int(obs_mul_factor * obs[10]),
+)
+\end{lstlisting}
+
+\subsection{设计分析}
+
+该状态省略了旋转角度和更远管道。旋转角度主要由垂直速度决定，因此包含较强冗余；
+更远管道在当前时刻不会直接造成碰撞。三维状态既保留了“何时接近障碍”“小鸟相对缺口
+的位置”和“当前运动趋势”，又将 Q 表控制在可训练规模。
+
+\section{实验设置}
+
+除被扫描参数外，基线配置为：
+\[
+\alpha=0.5,\quad
+\gamma=0.90,\quad
+\epsilon=0.1,\quad
+m=30,\quad
+r_{\mathrm{death}}=-1000.
+\]
+
+每组实验训练 50,000 局，并使用 100 个固定测试种子执行无探索贪心策略。
+为防止极强模型无限运行，单局测试上限设为 1000 分。因此达到 1000 分的样本属于右删失
+数据，模型真实成绩可能更高。参数扫描采用单因素法，每次只改变一个参数。
+
+\begin{table}[H]
+\centering
+\caption{参数扫描范围}
+\begin{tabular}{ll}
+\toprule
+参数 & 取值 \\
+\midrule
+学习率 $\alpha$ & 0.3, 0.5, 0.7 \\
+折扣因子 $\gamma$ & 0.85, 0.90, 0.95, 0.99 \\
+探索率 $\epsilon$ & 0.05, 0.10, 0.20 \\
+状态倍率 $m$ & 10, 20, 30, 50 \\
+死亡奖励 & $-1$, $-100$, $-1000$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{实验结果与分析}
+
+\subsection{总体参数实验}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{parameter_comparison.png}
+\caption{学习率、折扣因子、探索率与死亡奖励的实验结果。误差棒表示 100 局测试分数的
+总体标准差，而不是多次独立训练之间的标准差。}
+\label{fig:param}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\caption{单因素参数扫描结果}
+\begin{tabular}{llrrrr}
+\toprule
+实验 & 变化参数 & 平均分 & 中位数 & 标准差 & 最高分 \\
+\midrule
+基线 & -- & 10.64 & 6.0 & 10.85 & 50 \\
+$\alpha=0.3$ & 学习率 & 29.75 & 19.5 & 28.80 & 148 \\
+$\alpha=0.7$ & 学习率 & 3.20 & 3.0 & 2.18 & 11 \\
+$\gamma=0.85$ & 折扣因子 & 6.19 & 5.0 & 4.91 & 28 \\
+$\gamma=0.95$ & 折扣因子 & \textbf{444.12} & \textbf{380.0} & 330.34 & 1000 \\
+$\gamma=0.99$ & 折扣因子 & 53.84 & 32.0 & 57.07 & 355 \\
+$\epsilon=0.05$ & 探索率 & 29.26 & 21.0 & 28.54 & 184 \\
+$\epsilon=0.20$ & 探索率 & 31.41 & 24.5 & 26.51 & 130 \\
+$m=10$ & 状态倍率 & 0.52 & 0.0 & 0.67 & 3 \\
+$m=20$ & 状态倍率 & 2.23 & 2.0 & 1.44 & 8 \\
+$m=50$ & 状态倍率 & 10.88 & 8.0 & 9.27 & 54 \\
+$r_d=-1$ & 死亡奖励 & 2.85 & 3.0 & 1.65 & 9 \\
+$r_d=-100$ & 死亡奖励 & 6.27 & 3.0 & 6.96 & 34 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{学习率。}
+$\alpha=0.3$ 优于本次基线训练，而 $\alpha=0.7$ 明显下降。较大的学习率会使新样本
+快速覆盖已有 Q 值，在环境回报和探索动作存在随机性时容易造成估计振荡；较小学习率
+更新更平滑，但可能需要更多训练局数。
+
+\paragraph{折扣因子。}
+$\gamma=0.95$ 获得最优结果。死亡惩罚需要从未来状态逐步向前传播；$\gamma$ 太低时，
+较远期风险快速衰减，智能体难以提前修正轨迹。另一方面，$\gamma=0.99$ 虽优于基线，
+但不及 0.95，说明过度强调远期估计可能放大 Q 值误差和训练波动。本次结果显示
+0.95 在短视和过度远视之间取得了较好平衡。
+
+\paragraph{探索率。}
+$\epsilon=0.05$ 和 0.20 在本次扫描中均优于基线的 0.10，但两者作用不同：
+低探索率更充分利用当前策略，高探索率覆盖更多状态动作对。由于每组只独立训练一次，
+该结果同时包含训练轨迹随机性，不能仅凭单次结果断言 0.20 始终最优。
+
+\paragraph{死亡奖励。}
+死亡奖励从 $-1$ 增大到 $-1000$ 后总体性能提高，表明强惩罚有助于将碰撞风险传播至
+更早状态。惩罚过弱时，存活奖励可能掩盖死亡后果，策略容易学习到短期存活但无法稳定
+穿管的行为。
+
+\subsection{状态粒度实验}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.78\textwidth]{obs_mul_factor.png}
+\caption{状态离散倍率与测试平均分的关系}
+\label{fig:factor}
+\end{figure}
+
+当 $m=10$ 时，许多物理上不同的状态落入同一离散格，状态表示过粗，平均分仅为 0.52。
+$m=20$ 后有所改善；$m=30$ 和 $m=50$ 的成绩接近，但对应 Q 表条目分别约为
+11,551 和 20,946。粒度继续增大虽然提高状态分辨率，却会减少相邻经验共享并增加表规模。
+因此 $m=30$ 在状态精度、样本效率和存储量之间较为均衡。
+
+\subsection{训练过程}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.83\textwidth]{training_curve.png}
+\caption{最佳参数组在训练阶段的区间平均得分}
+\label{fig:curve}
+\end{figure}
+
+图~\ref{fig:curve} 每 500 局统计一次训练得分。约 5,000 局后策略开始获得稳定正分，
+约 15,000--20,000 局后进入平台期。需要强调的是，训练曲线包含
+$\epsilon=0.1$ 的随机探索动作，且一次随机 flap 足以破坏长局，因此训练阶段平均分远低于
+最终关闭探索后的评估成绩。这一差异反映的是训练策略与评估策略不同，而不是数据冲突。
+
+\subsection{最终模型复测}
+
+参数扫描保存的最佳模型为
+\[
+(\alpha,\gamma,\epsilon,m,r_d)
+=(0.5,0.95,0.1,30,-1000).
+\]
+扫描测试结果为平均 444.12、中位数 380、最低 5、最高 1000；100 局中有 13 局触及
+1000 分上限。随后将完全相同的模型文件按照原始 \texttt{play()} 流程连续测试 100 局，
+结果如表~\ref{tab:final}。
+
+\begin{table}[H]
+\centering
+\caption{最佳模型的两种 100 局复测}
+\label{tab:final}
+\begin{tabular}{lrrrrr}
+\toprule
+测试方式 & 平均分 & 中位数 & 标准差 & 最低分 & 最高分 \\
+\midrule
+固定独立种子 & 444.12 & 380.0 & 330.34 & 5 & 1000 \\
+原始连续播放流程 & \textbf{480.38} & \textbf{396.5} & 354.50 & 7 & 1000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+两种测试均取得数百平均分，说明该模型的高分并非仅由某一组测试种子造成。但标准差较大，
+且存在多个触顶样本，表明策略在不同管道序列上的局长差异明显。
+
+\section{讨论}
+
+\subsection{为什么三维状态能够获得高分}
+
+Flappy Bird 的有效决策维度较低。水平距离决定碰撞时间，垂直距离决定目标位置，垂直速度
+决定短期运动趋势；三者已足以近似马尔可夫状态。表格型 Q-Learning 为每个离散局部状态
+分别保存动作价值，因此即使状态只有三维，也可以表达复杂、非线性的 flap 决策边界。
+
+\subsection{随机种子对训练结果的显著影响}
+
+实验过程中观察到，随机种子和随机数消耗顺序会对最终模型产生极大影响。在完全相同的
+参数
+\[
+(\alpha,\gamma,\epsilon,m,r_d)=(0.5,0.95,0.1,30,-1000)
+\]
+下，参数扫描保存的模型在原始连续播放流程中取得 480.38 分的 100 局平均成绩；而另一轮
+从头训练得到的模型仅取得 8.86 分。两者的 Q-Learning 公式、状态表示、训练局数和超参数
+相同，主要区别来自训练期间经历的管道序列、$\epsilon$-greedy 随机动作以及并列 Q 值的
+随机动作选择。
+
+这一现象并不表示测试种子“制造”了高分。最佳模型分别在多组测试种子上仍能取得约
+363--480 分，说明其策略本身确实有效。差异发生在\textbf{训练阶段}：早期随机动作会改变
+智能体访问的状态集合，随后又改变 Q 表更新和未来策略，形成路径依赖。由于 Flappy Bird
+中单次错误动作即可结束一局，不同探索轨迹可能把模型带入性能差异很大的策略区域。
+
+此外，参数扫描脚本曾采用每局
+\texttt{reset(seed=train\_seed + episode)} 的方式，而原始训练代码仅在训练开始时设置
+一次 seed，之后连续调用 \texttt{reset()}。两种方式即使都写有 seed 42，也会产生不同的
+训练样本序列。因此，seed 不仅是一个整数参数，还包括随机数生成器的调用顺序和环境重置
+方式。单次训练结果不能完整代表一组超参数的期望性能。
+
+更严谨的参数评价应为每组配置训练多个独立模型，例如使用 5 个训练种子：
+\[
+\{42,142,242,342,442\},
+\]
+再分别测试 100 局，并报告跨训练模型的平均值、标准差、最差值和最佳值。模型选择时也应
+同时考虑平均性能和稳定性，而不是只选择一次训练中的最高分。
+
+\subsection{实验局限}
+
+\begin{enumerate}[leftmargin=2em]
+  \item 每组参数只训练一个模型，参数效果与 seed 引起的训练轨迹随机性尚未完全分离；
+  \item 图中的误差棒来自同一模型 100 局测试分布，不代表跨训练种子的方差；
+  \item 测试上限为 1000 分，最佳模型平均分受到右删失影响；
+  \item 终止状态仍沿用模板更新接口，未来可显式令终止状态的未来回报为 0。
+\end{enumerate}
+
+更严格的后续实验应对每组参数使用多个训练种子，并报告跨模型平均值、标准差和置信区间。
+
+\section{结论}
+
+本文完成了表格型 Q-Learning 智能体、三维状态离散、$\epsilon$-greedy 探索、奖励调整、
+参数对比、状态粒度实验和训练过程可视化。随机打破并列动作避免了未知状态中的 flap 偏置，
+是性能提升的重要实现细节。单因素实验中，$\gamma=0.95$ 的模型表现最佳：
+扫描测试平均 444.12 分，原始连续播放流程复测平均 480.38 分，显著超过作业文档约
+32.2 分的 baseline。结果说明，合理的低维状态表示、无偏的动作选择以及适当的远期回报
+权重，可以使简单的 Q-table 在 Flappy Bird 中获得很强的控制能力。
+
+\appendix
+\section{复现实验}
+
+参数扫描命令：
+\begin{lstlisting}[numbers=none]
+cd src
+python3 parameter_sweep.py
+\end{lstlisting}
+
+实验输出包括：
+\begin{itemize}[leftmargin=2em]
+  \item \texttt{experiment\_results.csv}：各组参数和汇总指标；
+  \item \texttt{evaluation\_scores.csv}：每个测试回合的原始分数；
+  \item \texttt{training\_curves.csv}：每 500 局训练曲线；
+  \item \texttt{q\_best\_scan.pkl}：扫描中最佳 Q 表。
+\end{itemize}
+
+\end{document}

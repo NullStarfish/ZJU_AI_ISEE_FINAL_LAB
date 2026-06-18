@@ -406,7 +406,7 @@ def play(ai, audio_on=False, render_mode=None):
     env = gymnasium.make("FlappyBird-v0", audio_on=audio_on, render_mode=render_mode, use_lidar=False)
     scores = []
     # 同样，使用seed可以确保每次游戏的随机性都是一致的
-    obs, _ = env.reset(seed=332)
+    obs, _ = env.reset(seed=42)
 
     for _ in range(0, 100, 1):
         # print(obs)

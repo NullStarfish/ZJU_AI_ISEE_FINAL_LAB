@@ -1,5 +1,0 @@
-state_mode,description,dimensions,obs_mul_factor,alpha,gamma,epsilon,iterations,eval_episodes,mean_score,median_score,score_std,min_score,max_score,q_table_entries,elapsed_seconds
-baseline3,"(dx, distance to bottom pipe, vertical velocity)",3,30,0.5,0.95,0.1,10000,30,9.6,7.5,6.916646586316233,1,31,10015,5.1038126945495605
-bird_y4,(baseline3 + coarsely quantized absolute bird height),4,30,0.5,0.95,0.1,10000,30,0,0.0,0.0,0,0,14361,4.805667161941528
-next_gap4,(baseline3 + coarse next-pipe gap-center distance),4,30,0.5,0.95,0.1,10000,30,0.3,0.0,0.458257569495584,0,1,14643,5.235345840454102
-bird_next5,(baseline3 + coarse bird height and next gap distance),5,30,0.5,0.95,0.1,10000,30,0.03333333333333333,0.0,0.17950549357115014,0,1,16931,5.225375175476074

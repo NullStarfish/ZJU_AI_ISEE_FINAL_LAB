@@ -1,7 +1,0 @@
-state_mode,description,dimensions,obs_mul_factor,alpha,gamma,epsilon,iterations,eval_episodes,mean_score,median_score,score_std,min_score,max_score,q_table_entries,elapsed_seconds
-baseline3,"(dx, distance to bottom pipe, vertical velocity)",3,30,0.5,0.95,0.1,5,2,0,0.0,0.0,0,0,193,0.004619121551513672
-gap_center3,"(dx, distance to gap center, vertical velocity)",3,30,0.5,0.95,0.1,5,2,0,0.0,0.0,0,0,194,0.0031058788299560547
-boundaries4,"(dx, distance to top, distance to bottom, vertical velocity)",4,30,0.5,0.95,0.1,5,2,0,0.0,0.0,0,0,198,0.0032160282135009766
-angle4,(baseline3 + rotation),4,30,0.5,0.95,0.1,5,2,0,0.0,0.0,0,0,193,0.002941131591796875
-next_pipe5,(baseline3 + next-pipe dx and gap-center distance),5,30,0.5,0.95,0.1,5,2,0,0.0,0.0,0,0,206,0.0032110214233398438
-rich7,(boundaries4 + rotation + next-pipe dx and gap-center distance),7,30,0.5,0.95,0.1,5,2,0,0.0,0.0,0,0,234,0.003490924835205078

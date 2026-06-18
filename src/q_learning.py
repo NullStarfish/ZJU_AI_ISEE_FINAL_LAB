@@ -5,6 +5,12 @@ import numpy as np
 import flappy_bird_gymnasium
 import pickle
 import datetime
+import csv
+from pathlib import Path
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 
 random.seed(42)
 np.random.seed(42)
@@ -243,6 +249,45 @@ def train(iteration, alpha, gamma, epsilon):
     player = GameAI(alpha=alpha, gamma=gamma, epsilon=epsilon)
 
     env = gymnasium.make("FlappyBird-v0", render_mode=None, use_lidar=False, normalize_obs=True)
+    curve_interval = 500
+    evaluation_episodes = 20
+    interval_scores = []
+    training_curve = []
+
+    def evaluate_current_policy():
+        """
+        关闭epsilon，在固定测试环境中评估当前Q表。
+        保存并恢复随机数状态，避免评估过程改变后续训练轨迹。
+        """
+        random_state = random.getstate()
+        numpy_random_state = np.random.get_state()
+        evaluation_env = gymnasium.make(
+            "FlappyBird-v0",
+            render_mode=None,
+            use_lidar=False,
+            normalize_obs=True,
+        )
+        evaluation_scores = []
+
+        for episode in range(evaluation_episodes):
+            evaluation_obs, _ = evaluation_env.reset(seed=100000 + episode)
+            while True:
+                evaluation_action = player.choose_action(
+                    process_obs(evaluation_obs),
+                    use_epsilon=False,
+                )
+                evaluation_obs, _, terminated, truncated, info = (
+                    evaluation_env.step(evaluation_action)
+                )
+                if terminated or truncated:
+                    evaluation_scores.append(info["score"])
+                    break
+
+        evaluation_env.close()
+        random.setstate(random_state)
+        np.random.set_state(numpy_random_state)
+        return sum(evaluation_scores) / len(evaluation_scores)
+
     # 使用seed可以确保每次训练时游戏的随机性都是一致的
     obs, _ = env.reset(seed=42)
     # 进行多次游戏
@@ -266,12 +311,93 @@ def train(iteration, alpha, gamma, epsilon):
 
             # Checking if the player is still alive
             if terminated:
+                interval_scores.append(info["score"])
                 break
 
             obs = next_obs
 
+        # 每隔N局记录一次区间平均分，用于绘制训练曲线
+        if (i + 1) % curve_interval == 0:
+            training_average_score = sum(interval_scores) / len(interval_scores)
+            evaluation_average_score = evaluate_current_policy()
+            training_curve.append(
+                (
+                    i + 1,
+                    training_average_score,
+                    evaluation_average_score,
+                )
+            )
+            interval_scores.clear()
+
     env.close()
+
+    # 当训练局数不能被curve_interval整除时，保存最后一段数据
+    if interval_scores:
+        training_average_score = sum(interval_scores) / len(interval_scores)
+        evaluation_average_score = evaluate_current_policy()
+        training_curve.append(
+            (
+                iteration,
+                training_average_score,
+                evaluation_average_score,
+            )
+        )
+
+    output_dir = Path(__file__).resolve().parent / "training_outputs"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    csv_path = output_dir / "training_curve.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(
+            [
+                "episode",
+                "training_average_score",
+                "greedy_evaluation_average_score",
+            ]
+        )
+        writer.writerows(training_curve)
+
+    figure_path = output_dir / "training_curve.png"
+    episodes = [row[0] for row in training_curve]
+    training_average_scores = [row[1] for row in training_curve]
+    evaluation_average_scores = [row[2] for row in training_curve]
+    figure, axes = plt.subplots(
+        2,
+        1,
+        figsize=(8, 7),
+        sharex=True,
+        gridspec_kw={"height_ratios": [3, 1]},
+    )
+    axes[0].plot(
+        episodes,
+        evaluation_average_scores,
+        color="tab:blue",
+    )
+    axes[0].set_ylabel("Greedy evaluation score")
+    axes[0].set_title(
+        f"Greedy Policy Evaluation ({evaluation_episodes} episodes)"
+    )
+    axes[0].grid(alpha=0.3)
+
+    axes[1].plot(
+        episodes,
+        training_average_scores,
+        color="tab:orange",
+    )
+    axes[1].set_xlabel("Training episodes")
+    axes[1].set_ylabel("Training score")
+    axes[1].set_title("Training Policy (epsilon=0.1)")
+    axes[1].grid(alpha=0.3)
+
+    figure.suptitle("Q-Learning Training Curve")
+    figure.tight_layout()
+    figure.savefig(figure_path, dpi=180)
+    plt.close(figure)
+
     print("Done training")
+    print(f"Training curve data saved to: {csv_path}")
+    print(f"Training curve figure saved to: {figure_path}")
     # 返回训练完毕的AI
     return player
 
@@ -304,4 +430,3 @@ def play(ai, audio_on=False, render_mode=None):
     env.close()
     print(f'The average score(s) of Q-Function: {sum(scores) / len(scores)}')
     assert obs.shape == env.observation_space.shape
-

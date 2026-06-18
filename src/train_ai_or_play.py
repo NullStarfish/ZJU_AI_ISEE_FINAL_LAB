@@ -15,7 +15,7 @@ args = parser.parse_args()
 
 # 参数设置
 alpha     = 0.5
-gamma     = 0.95
+gamma     = 0.90
 epsilon   = 0.1
 iteration = 50000
 if args.train:

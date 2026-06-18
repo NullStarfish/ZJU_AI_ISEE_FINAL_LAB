@@ -64,7 +64,10 @@ class GameAI():
             请在此处实现get_q_value()的功能
             然后删除或注释掉raise NotImplementedError
         """
-        raise NotImplementedError
+        if (state, action) in self.q:
+            return self.q[(state, action)]
+        else:
+            return 0
 
     def best_future_reward(self, state: Tuple[int, ...]) -> float:
         """
@@ -84,7 +87,7 @@ class GameAI():
             请在此处实现best_future_reward()的功能
             然后删除或注释掉raise NotImplementedError
         """
-        raise NotImplementedError
+        return max([ self.get_q_value(state, action) for action in range(2)])
 
 
     def update(self, old_state: Tuple[int, ...], action: int, new_state: Tuple[int, ...], reward):
@@ -104,8 +107,15 @@ class GameAI():
             请在此处实现update()的功能
             然后删除或注释掉raise NotImplementedError
         """
-        raise NotImplementedError
+        old_q = self.get_q_value(old_state, action)
+        future_reward = self.best_future_reward(new_state)
 
+        self.q[(old_state, action)] = (
+            (1 - self.alpha) * old_q
+            + self.alpha * (
+                reward + self.gamma * future_reward
+            )
+        )
 
     def choose_action(self, state: Tuple[int, ...], use_epsilon=True) -> int:
         """
@@ -127,7 +137,27 @@ class GameAI():
             请在此处实现choose_action()的功能
             然后删除或注释掉raise NotImplementedError
         """
-        raise NotImplementedError
+        q0 = self.get_q_value(state, 0)
+        q1 = self.get_q_value(state, 1)
+
+        if q0 == q1:
+            optimal_action = random.choice([0, 1])
+        elif q0 > q1:
+            optimal_action = 0
+        else:
+            optimal_action = 1
+
+        if use_epsilon:
+            whether_random = random.random() < self.epsilon
+            if whether_random:
+                return random.randint(0, 1)
+            else:
+                return optimal_action
+        else:
+            return optimal_action
+            
+            
+
 
     @classmethod
     def available_actions(cls, state: Tuple[int, ...]) -> Set[int]:
@@ -182,7 +212,23 @@ def process_obs(obs) -> Tuple[int, ...]:
         1. 可以使用文档中提到的状态设计示例，或者设计你认为更优的状态表示。
         2. 注意：由于字典的键必须是可哈希的，请务必确保最终返回的 state 是一个 tuple，而不是 list！
     """
-    raise NotImplementedError
+    bird_x = 0.2
+    pipe_width = 52 / 288
+
+    # 当小鸟左端超过 last pipe 的右端时，最近管道切换为 next pipe。
+    if bird_x > obs[0] + pipe_width:
+        first_pipe_x = obs[3]
+        first_bottom_pipe_y = obs[5]
+    else:
+        first_pipe_x = obs[0]
+        first_bottom_pipe_y = obs[2]
+
+    state = (
+        int(obs_mul_factor * (first_pipe_x - bird_x)),
+        int(obs_mul_factor * (first_bottom_pipe_y - obs[9])),
+        int(obs_mul_factor * obs[10]),
+    )
+    return state
 
 def train(iteration, alpha, gamma, epsilon):
     """
@@ -196,7 +242,7 @@ def train(iteration, alpha, gamma, epsilon):
     """
     player = GameAI(alpha=alpha, gamma=gamma, epsilon=epsilon)
 
-    env = gymnasium.make("FlappyBird-v0", render_mode=None)
+    env = gymnasium.make("FlappyBird-v0", render_mode=None, use_lidar=False, normalize_obs=True)
     # 使用seed可以确保每次训练时游戏的随机性都是一致的
     obs, _ = env.reset(seed=42)
     # 进行多次游戏
@@ -230,13 +276,13 @@ def train(iteration, alpha, gamma, epsilon):
     return player
 
 
-def play(ai, audio_on=False, render_mode="human"):
-    env = gymnasium.make("FlappyBird-v0", audio_on=audio_on, render_mode=render_mode)
+def play(ai, audio_on=False, render_mode=None):
+    env = gymnasium.make("FlappyBird-v0", audio_on=audio_on, render_mode=render_mode, use_lidar=False)
     scores = []
     # 同样，使用seed可以确保每次游戏的随机性都是一致的
     obs, _ = env.reset(seed=42)
 
-    for _ in range(0, 5, 1):
+    for _ in range(0, 100, 1):
         # print(obs)
         obs, _ = env.reset()
         while True:
@@ -258,5 +304,4 @@ def play(ai, audio_on=False, render_mode="human"):
     env.close()
     print(f'The average score(s) of Q-Function: {sum(scores) / len(scores)}')
     assert obs.shape == env.observation_space.shape
-
 
